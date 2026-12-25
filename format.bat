@@ -8,7 +8,7 @@ set "PS_TMP=%TEMP%\runterya_ps.ps1"
 
 net session >nul 2>&1
 if %errorlevel% neq 0 (
-    echo [NOT] Yonetici yetkisi yok; indirme calisir, [2] ayarlar icin Terminali Yonetici ac.
+    echo [NOT] Yonetici yetkisi yok; indirme calisir, [2] ve [3] icin Terminali Yonetici ac.
     echo.
 )
 
@@ -20,6 +20,7 @@ echo ======================================================
 echo.
 echo   [1] Uygulamalari Indir (Son Release Secmeli)
 echo   [2] Sistem ve Ag Ayarlari (Offload + Edge Klasoru Sil)
+echo   [3] Debloat, Tema ve Servis Ayarlari (DoSvc + Appx + Reg)
 echo   [0] Cikis
 echo.
 set "secim="
@@ -27,6 +28,7 @@ set /p secim="Secim yap: "
 
 if "%secim%"=="1" goto UYGULAMA_INDIR
 if "%secim%"=="2" goto SISTEM_AYARLARI
+if "%secim%"=="3" goto SISTEM_TWEAKS
 if "%secim%"=="0" goto END
 goto MENU
 
@@ -84,6 +86,113 @@ del /q "%PS_TMP%" >nul 2>&1
 
 echo.
 echo Sistem ve ag ayarlari tamamlandi.
+pause
+goto MENU
+
+:SISTEM_TWEAKS
+echo.
+setlocal EnableDelayedExpansion
+
+net session >nul 2>&1
+if %errorlevel% neq 0 (
+    echo [Uyari] DoSvc servisini degistirmek icin Yonetici olarak calistir.
+    echo.
+)
+
+set "NEED_CHANGE=0"
+
+REM 1. HideSCAMeetNow kontrolu
+set "MEET_NOW="
+for /f "tokens=3" %%V in ('reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v HideSCAMeetNow 2^>nul') do set "MEET_NOW=%%V"
+
+if not "!MEET_NOW!"=="0x1" (
+    echo  - HideSCAMeetNow = !MEET_NOW! --^> 0x1
+    set "NEED_CHANGE=1"
+)
+
+REM 2. DoSvc Baslangic kontrolu (reg query)
+set "DOSVC_START="
+for /f "tokens=3" %%V in ('reg query "HKLM\SYSTEM\CurrentControlSet\Services\DoSvc" /v Start 2^>nul') do set "DOSVC_START=%%V"
+
+if not "!DOSVC_START!"=="0x4" (
+    echo  - DoSvc Start = !DOSVC_START! --^> 0x4
+    set "NEED_CHANGE=1"
+)
+
+REM 3. DoSvc Calisma durumu kontrolu (sc query)
+set "DOSVC_RUNNING=0"
+sc query DoSvc | find "RUNNING" >nul 2>&1
+if not errorlevel 1 (
+    echo  - DoSvc STATE = RUNNING --^> STOPPED
+    set "DOSVC_RUNNING=1"
+    set "NEED_CHANGE=1"
+)
+
+REM 4. Kaldirilacak Appx paketleri
+set "TMP_APPS=%TEMP%\runterya_apps.txt"
+del /q "%TMP_APPS%" >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$p=@('*Copilot*','*WindowsCamera*','*Bing*','*OutlookForWindows*'); $p | ForEach-Object { Get-AppxPackage -Name $_ -EA SilentlyContinue } | Select-Object -ExpandProperty Name" > "%TMP_APPS%" 2>nul
+
+if exist "%TMP_APPS%" (
+    for /f "usebackq delims=" %%A in ("%TMP_APPS%") do (
+        echo  - Uygulama kaldirilacak = %%A
+        set "NEED_CHANGE=1"
+    )
+)
+
+if "!NEED_CHANGE!"=="0" (
+    echo Fark yok. Degisiklik yapilmadi.
+    set /p "FORCE_ANS=Yine de zorla uygulayip Appx testini calistirmak ister misin? (Z/H) "
+    if /i not "!FORCE_ANS!"=="Z" (
+        del /q "%TMP_APPS%" >nul 2>&1
+        endlocal
+        pause
+        goto MENU
+    )
+    goto :TWEAKS_APPLY
+)
+
+set /p "ANS=Onayliyor musun? (E/H/Z - zorla uygula) "
+if /i "!ANS!"=="E" goto :TWEAKS_APPLY
+if /i "!ANS!"=="Z" goto :TWEAKS_APPLY
+
+echo Iptal edildi.
+del /q "%TMP_APPS%" >nul 2>&1
+endlocal
+pause
+goto MENU
+
+:TWEAKS_APPLY
+REM 5. Kayit defteri degisiklikleri
+reg add "HKCU\Control Panel\Colors" /v Background /t REG_SZ /d "0 0 0" /f >nul
+reg add "HKCU\Control Panel\Desktop" /v Wallpaper /t REG_SZ /d "" /f >nul
+reg add "HKCU\Control Panel\Desktop" /v WallpaperStyle /t REG_SZ /d "0" /f >nul
+reg add "HKCU\Control Panel\Desktop" /v TileWallpaper /t REG_SZ /d "0" /f >nul
+reg add "HKCU\Control Panel\Desktop" /v AutoColorization /t REG_DWORD /d 0 /f >nul
+reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Accent" /v AccentPalette /t REG_BINARY /d d4b5ff00c096fa00a882dd008764b8005b3e83003c2759002b1c40008e8cd800 /f >nul
+reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Accent" /v StartColorMenu /t REG_DWORD /d 0xff833e5b /f >nul
+reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Accent" /v AccentColorMenu /t REG_DWORD /d 0xffb86487 /f >nul
+reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v SystemUsesLightTheme /t REG_DWORD /d 0 /f >nul
+reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v AppsUseLightTheme /t REG_DWORD /d 0 /f >nul
+reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v EnableTransparency /t REG_DWORD /d 0 /f >nul
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v HideSCAMeetNow /t REG_DWORD /d 1 /f >nul
+
+REM 6. DoSvc durdur ve devre disi birak
+if "!DOSVC_RUNNING!"=="1" net stop DoSvc >nul 2>&1
+if not "!DOSVC_START!"=="0x4" (
+    reg add "HKLM\SYSTEM\CurrentControlSet\Services\DoSvc" /v Start /t REG_DWORD /d 4 /f >nul 2>&1
+    if errorlevel 1 echo [Hata] DoSvc degistirilemedi. Yonetici olarak calistir.
+)
+
+REM 7. Uygulamalari kaldir (zorla testte de PowerShell hattini calistir)
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$p=@('*Copilot*','*WindowsCamera*','*Bing*','*OutlookForWindows*'); $p | ForEach-Object { Get-AppxPackage -Name $_ -EA SilentlyContinue } | Remove-AppxPackage -EA SilentlyContinue"
+del /q "%TMP_APPS%" >nul 2>&1
+
+taskkill /f /im explorer.exe >nul 2>&1
+start explorer.exe
+
+echo Tamamlandi.
+endlocal
 pause
 goto MENU
 
@@ -379,6 +488,49 @@ foreach ($drv in $wirelessAssets.Keys) {
         Write-Host "  Kaydedildi: $drvDest"
     } else {
         Write-Host "  Indirme hatasi: $drv"
+    }
+}
+
+# --- Keyboard / Setup (GitHub Release keyboard) ---
+Write-Host '======================================================'
+Write-Host '[keyboard-setup] -> Runteryaa/format (keyboard)'
+$keyboardAssets = [ordered]@{
+    'media-numpad.cmd' = 'https://github.com/Runteryaa/format/releases/download/keyboard/media-numpad.cmd'
+    'TrQAa_Setup.exe'  = 'https://github.com/Runteryaa/format/releases/download/keyboard/TrQAa_Setup.exe'
+}
+
+foreach ($kFile in $keyboardAssets.Keys) {
+    $kDest = Join-Path $outDir $kFile
+    if (Test-AlreadyDownloaded -Path $kDest) {
+        Write-Host "  Zaten mevcut, atlaniyor: $kFile"
+        continue
+    }
+    Write-Host "  Indiriliyor: $kFile"
+    if (Save-FileFromUrl -Url $keyboardAssets[$kFile] -Dest $kDest -RequestHeaders $headers) {
+        Write-Host "  Kaydedildi: $kDest"
+    } else {
+        Write-Host "  Indirme hatasi: $kFile"
+    }
+}
+
+# --- Other Setups  ---
+Write-Host '======================================================'
+Write-Host '[other-setups] -> Runteryaa/format (setups)'
+$setupsAssets = [ordered]@{
+    'defenderControl.exe' = 'https://github.com/Runteryaa/format/releases/download/setups/defenderControl.exe'
+}
+
+foreach ($stp in $setupsAssets.Keys) {
+    $stpDest = Join-Path $outDir $stp
+    if (Test-AlreadyDownloaded -Path $stpDest) {
+        Write-Host "  Zaten mevcut, atlaniyor: $stp"
+        continue
+    }
+    Write-Host "  Indiriliyor: $stp"
+    if (Save-FileFromUrl -Url $setupsAssets[$stp] -Dest $stpDest -RequestHeaders $headers) {
+        Write-Host "  Kaydedildi: $stpDest"
+    } else {
+        Write-Host "  Indirme hatasi: $stp"
     }
 }
 
