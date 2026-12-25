@@ -98,6 +98,7 @@ $headers = @{'User-Agent'='Runterya-Setup'; 'Accept'='application/vnd.github+jso
 if ($env:GITHUB_TOKEN) {
     $headers['Authorization'] = "Bearer $($env:GITHUB_TOKEN)"
 }
+$webHeaders = @{'User-Agent'='Mozilla/5.0 (Windows NT 10.0; Win64; x64)'; 'Referer'='https://github.com/'}
 
 function Test-AlreadyDownloaded {
     param([string]$Path)
@@ -106,6 +107,48 @@ function Test-AlreadyDownloaded {
         if ($item -and $item.Length -gt 0) {
             return $true
         }
+    }
+    return $false
+}
+
+function Save-FileFromUrl {
+    param(
+        [Parameter(Mandatory)][string]$Url,
+        [Parameter(Mandatory)][string]$Dest,
+        [hashtable]$RequestHeaders = $webHeaders
+    )
+
+    $part = "$Dest.part"
+    if (Test-Path -LiteralPath $part) {
+        Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+    }
+
+    try {
+        Invoke-WebRequest -Uri $Url -OutFile $part -Headers $RequestHeaders -MaximumRedirection 5 -ErrorAction Stop
+        if ((Test-Path -LiteralPath $part) -and ((Get-Item -LiteralPath $part).Length -gt 0)) {
+            Move-Item -LiteralPath $part -Destination $Dest -Force
+            return $true
+        }
+    } catch {
+        if (Test-Path -LiteralPath $part) {
+            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $curlArgs = @('-L', '--fail', '--silent', '--show-error', '-A', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)')
+    if ($RequestHeaders -and $RequestHeaders.ContainsKey('Authorization')) {
+        $curlArgs += @('-H', "Authorization: $($RequestHeaders['Authorization'])")
+    }
+    $curlArgs += @('-o', $part, $Url)
+
+    & curl.exe @curlArgs
+    if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $part) -and ((Get-Item -LiteralPath $part).Length -gt 0)) {
+        Move-Item -LiteralPath $part -Destination $Dest -Force
+        return $true
+    }
+
+    if (Test-Path -LiteralPath $part) {
+        Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
     }
     return $false
 }
@@ -266,11 +309,10 @@ foreach ($name in $repos.Keys) {
         continue
     }
     Write-Host "  Indiriliyor: $($chosen.name)"
-    try {
-        Invoke-WebRequest -Uri $chosen.browser_download_url -OutFile $dest -Headers $headers -ErrorAction Stop
+    if (Save-FileFromUrl -Url $chosen.browser_download_url -Dest $dest -RequestHeaders $headers) {
         Write-Host "  Kaydedildi: $dest"
-    } catch {
-        Write-Host "  Indirme hatasi: $($_.Exception.Message)"
+    } else {
+        Write-Host "  Indirme hatasi: $($chosen.name)"
     }
 }
 
@@ -278,7 +320,7 @@ foreach ($name in $repos.Keys) {
 Write-Host '======================================================'
 Write-Host '[league-of-legends] -> Riot Resmi Indirme'
 $lolDest = Join-Path $outDir 'Install-League-of-Legends-TR.exe'
-$webHeaders = @{'User-Agent'='Mozilla/5.0 (Windows NT 10.0; Win64; x64)'; 'Referer'='https://www.leagueoflegends.com/'}
+$lolHeaders = @{'User-Agent'='Mozilla/5.0 (Windows NT 10.0; Win64; x64)'; 'Referer'='https://www.leagueoflegends.com/'}
 
 if (Test-AlreadyDownloaded -Path $lolDest) {
     Write-Host '  Zaten mevcut, atlaniyor: Install-League-of-Legends-TR.exe'
@@ -289,22 +331,54 @@ if (Test-AlreadyDownloaded -Path $lolDest) {
     )
     $lolDownloaded = $false
     foreach ($u in $lolCandidates) {
-        try {
-            Write-Host "  Deneniyor: $u"
-            Invoke-WebRequest -Uri $u -OutFile $lolDest -Headers $webHeaders -MaximumRedirection 5 -ErrorAction Stop
-            if (Test-AlreadyDownloaded -Path $lolDest) {
-                Write-Host "  Kaydedildi: $lolDest"
-                $lolDownloaded = $true
-                break
-            }
-        } catch {
-            if (Test-Path -LiteralPath $lolDest) { Remove-Item -LiteralPath $lolDest -Force -ErrorAction SilentlyContinue }
-            Write-Host "  Basarisiz: $($_.Exception.Message)"
+        Write-Host "  Deneniyor: $u"
+        if (Save-FileFromUrl -Url $u -Dest $lolDest -RequestHeaders $lolHeaders) {
+            Write-Host "  Kaydedildi: $lolDest"
+            $lolDownloaded = $true
+            break
         }
     }
     if (-not $lolDownloaded) {
         Write-Host '  [UYARI] Otomatik LoL indirilemedi. Resmi TR sayfasina yonlendiriliyor...'
         Start-Process 'https://www.leagueoflegends.com/tr-tr/download/'
+    }
+}
+
+# --- NVIDIA GeForce 399.24 Notebook Win10 64-bit ---
+Write-Host '======================================================'
+Write-Host '[nvidia-399.24] -> GeForce Game Ready Driver (Win10 64-bit)'
+$nvUrl = 'https://us.download.nvidia.com/Windows/399.24/399.24-notebook-win10-64bit-international-whql.exe'
+$nvDest = Join-Path $outDir '399.24-notebook-win10-64bit-international-whql.exe'
+if (Test-AlreadyDownloaded -Path $nvDest) {
+    Write-Host '  Zaten mevcut, atlaniyor: 399.24-notebook-win10-64bit-international-whql.exe'
+} else {
+    Write-Host '  Indiriliyor: 399.24-notebook-win10-64bit-international-whql.exe'
+    if (Save-FileFromUrl -Url $nvUrl -Dest $nvDest -RequestHeaders $lolHeaders) {
+        Write-Host "  Kaydedildi: $nvDest"
+    } else {
+        Write-Host '  Indirme hatasi: NVIDIA 399.24'
+    }
+}
+
+# --- Intel Legacy Wi-Fi / BT (Win10 64-bit - GitHub Release wireless) ---
+Write-Host '======================================================'
+Write-Host '[intel-wireless-win10-64] -> Runteryaa/format (wireless)'
+$wirelessAssets = [ordered]@{
+    'BT_21.10.1_64_Win10.exe'   = 'https://github.com/Runteryaa/format/releases/download/wireless/BT_21.10.1_64_Win10.exe'
+    'WiFi_21.10.1_64_Win10.exe' = 'https://github.com/Runteryaa/format/releases/download/wireless/WiFi_21.10.1_64_Win10.exe'
+}
+
+foreach ($drv in $wirelessAssets.Keys) {
+    $drvDest = Join-Path $outDir $drv
+    if (Test-AlreadyDownloaded -Path $drvDest) {
+        Write-Host "  Zaten mevcut, atlaniyor: $drv"
+        continue
+    }
+    Write-Host "  Indiriliyor: $drv"
+    if (Save-FileFromUrl -Url $wirelessAssets[$drv] -Dest $drvDest -RequestHeaders $headers) {
+        Write-Host "  Kaydedildi: $drvDest"
+    } else {
+        Write-Host "  Indirme hatasi: $drv"
     }
 }
 
@@ -314,7 +388,7 @@ Write-Host '[quetta] -> https://www.quetta.net/products/windows'
 $quettaUrl = $null
 
 try {
-    $resp = Invoke-WebRequest -Uri 'https://www.quetta.net/products/windows' -UseBasicParsing -Headers $webHeaders -TimeoutSec 20
+    $resp = Invoke-WebRequest -Uri 'https://www.quetta.net/products/windows' -UseBasicParsing -Headers $lolHeaders -TimeoutSec 20
     $html = $resp.Content
 
     $direct = [regex]::Match($html, 'https://assets\.quetta\.net/windows/build/Quetta-[^`"''\s<>\\]+-x64\.exe')
@@ -330,7 +404,7 @@ try {
 
         foreach ($mUrl in $allModules) {
             try {
-                $mResp = Invoke-WebRequest -Uri $mUrl -UseBasicParsing -Headers $webHeaders -TimeoutSec 15
+                $mResp = Invoke-WebRequest -Uri $mUrl -UseBasicParsing -Headers $lolHeaders -TimeoutSec 15
                 $mBody = $mResp.Content
                 if ($mBody -match 'windows/build/Quetta-') {
                     $hit = [regex]::Match($mBody, 'https://assets\.quetta\.net/windows/build/Quetta-[^`"''\s<>\\]+-x64\.exe')
@@ -354,11 +428,10 @@ if ($quettaUrl) {
         Write-Host "  Zaten mevcut, atlaniyor: $quettaFile"
     } else {
         Write-Host "  Indiriliyor: $quettaFile"
-        try {
-            Invoke-WebRequest -Uri $quettaUrl -OutFile $quettaDest -Headers $webHeaders -ErrorAction Stop
+        if (Save-FileFromUrl -Url $quettaUrl -Dest $quettaDest -RequestHeaders $lolHeaders) {
             Write-Host "  Kaydedildi: $quettaDest"
-        } catch {
-            Write-Host "  Indirme hatasi: $($_.Exception.Message)"
+        } else {
+            Write-Host "  Indirme hatasi: $quettaFile"
         }
     }
 } else {
